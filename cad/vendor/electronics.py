@@ -142,10 +142,10 @@ def controllers(jet_center,dc_center,stop,switch):
         'E_stop_lower':(rect(stop,40,30,11.1,64),black),
         'E_stop_stem':(disk(stop,22,64,76),black),
         'E_stop':(disk(stop,40.2,76,98),'#ce242e'),
-        'JD03_lower':(rect(switch,35.8,29.8,32.4,64),black),
-        'JD03_stem':(rect(switch,22,30,64,68),black),
-        'JD03_frame':(rect(switch,29.8,35.8,68,71,2),black),
-        'JD03_rocker':(rect(switch,19.3,27.6,71,77.6,1),'#444e5b')
+        'JD03_lower':(rect(switch,29.8,35.8,32.4,64),black),
+        'JD03_stem':(rect(switch,30,22,64,68),black),
+        'JD03_frame':(rect(switch,35.8,29.8,68,71,2),black),
+        'JD03_rocker':(rect(switch,27.6,19.3,71,77.6,1),'#444e5b')
     })
     return items
 

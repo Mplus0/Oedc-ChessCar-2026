@@ -13,8 +13,10 @@ CAD=Path(__file__).resolve().parent
 ROOT=CAD/"assembly"
 DC=(39.1,56.8)
 JET=(0,-43.6)
-ESTOP=(-86,6)
-LOGIC=(-33,68)
+ESTOP=(-33,71)
+LOGIC=(-34,33)
+CAMERA=(-90,0)
+P5=[(CAMERA[0]+dx,CAMERA[1]+dy) for dx,dy in product((-10,10),(-12,12))]
 LASER=80.
 POSTS=[(x,s*y) for x,y in [(-102,76),(0,78),(102,76)] for s in (-1,1)]
 FEET=list(product((LASER-23,LASER+23),(-10,10)))
@@ -55,13 +57,13 @@ def plate():
     for y in (-7,-73):
         ribs.append(block(-53.25,y,2.5,9,68,5))
     p=p.fuse(*ribs).clean()
-    cuts=[cyl(t,3.4,63,6) for t in POSTS+FEET]
+    cuts=[cyl(t,3.4,63,6) for t in POSTS+FEET+P5]
     cuts += [cyl(t,6.2,66,3) for t in POSTS]
-    cuts += [cyl(ESTOP,22.4,63,6),block(*LOGIC,22.3,30.3,63,6)]
+    cuts += [cyl(ESTOP,22.4,63,6),block(*LOGIC,30.3,22.3,63,6)]
     cuts += [block(*pt,3.5,10,63,6,1.5) for pt in TIES]
     # 中央线槽中间保留横筋；前部独立雷达线槽，两端电机线及右侧扩展线槽。
-    channels=[(-25,14,45,14),(25,14,43,14),(80,0,17,12),
-              (-26,38,20,14),(94,56,16,17),(78,-55,20,35),(-84,-45,13,33)]
+    channels=[(-25,12.5,45,11),(25,14,43,14),(80,0,17,12),
+              (-62,37,13,24),(94,56,16,17),(78,-55,20,35),(-84,-45,13,33)]
     cuts += [block(*spec,63,6,3) for spec in channels]
     return p.cut(*cuts).clean()
 
@@ -120,9 +122,11 @@ def main():
     p2=load('p2_chassis','P2_assembly_preview')
     base={k.name:k.toCompound() for k in p2.children}
     require(len(base)==11,'P2 版本变更')
-    for pts,d,z,obj in [(POSTS,3.4,4,base['plate']),(POSTS+FEET,3.4,64,p),
+    for pts,d,z,obj in [(POSTS,3.4,4,base['plate']),(POSTS+FEET+P5,3.4,64,p),
                          (POSTS,6.2,68,p),(FEET,3.4,93,deck),(M2,2.3,98,deck)]:
         match(pts,circles(obj,d,z))
+    error=match(P5,circles(p,3.4,68))
+    print(f'P5 四孔顶面最大偏差 {error:.6f} mm')
     print('六主柱、四雷达柱、四 M2 孔位校验通过')
     upper=cq.Assembly(name='Parallel')
     upper.add(p2,name='P2')
@@ -147,6 +151,17 @@ def main():
             clear(a,b,k+'/'+n)
     for (k,a),(n,b) in combinations(items.items(),2):
         clear(a,b,k+'/'+n)
+    # P5 仅校验安装面和板下紧固件空间，不将假想支架导出至装配。
+    pad=block(*CAMERA,32,36,68,6)
+    contact=block(*CAMERA,32,36,64,4).intersect(p).Volume()
+    require(abs(contact-(32*36-4*np.pi*1.7**2)*4)<.001,'P5 底座不平整或有额外开口')
+    for name,obj in items.items():
+        clear(pad,obj,'P5/'+name)
+    for pt in P5:
+        nut=cyl(pt,8,54,10)
+        for name,obj in {**base,**items}.items():
+            clear(nut,obj,'P5 板下/'+name)
+    print('P5 32 × 36 安装面及四孔板下 Ø8 × 10 空间通过')
     # 额外检查两个整机包围盒，避免轻量模型空隙造成漏检。
     dc=block(*DC,93.2,60.6,68,22.5)
     jet=block(*JET,103,90.87688,68,34.76602)
@@ -159,6 +174,11 @@ def main():
         gap,nearest=min((s.distance(t),n) for n,t in base.items())
         col=min(s.distance(items[f'main_post_{i}']) for i in range(6))
         print(f'{key} 距 {nearest} {gap:.2f} mm，距主柱 {col:.2f} mm')
+        # 急停底缘 Z=11.1，局部跨过 Z=10 的窄边筋，单独核对其余器件。
+        if key=='E_stop_lower':
+            require(s.distance(base['plate'])>=1.1-TOL,'急停至边筋间隙不足')
+            gap=min(s.distance(t) for n,t in base.items() if n!='plate')
+            print(f'急停距其余底层器件 {gap:.2f} mm')
         require(min(gap,col)>2,'底部净距偏小')
     gap=bbox(dc)[1]-bbox(jet)[4]
     print(f'板间净宽 {gap:.2f} mm，雷达台到 DCar 包络 {deck.distance(dc):.2f} mm')
