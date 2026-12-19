@@ -6,7 +6,8 @@ import cadquery as cq
 
 VENDOR=Path(__file__).resolve().parent
 EPS=1e-5
-TOP=68.
+
+MOUNT_HOLES=[(x,y) for x in (0,86) for y in (0,58)]
 JPORTS=[523,526,564,587,682,726]
 
 def check(ok, why):
@@ -54,7 +55,24 @@ def vendor_data():
             check(np.allclose(bb[277],[89.46,3.6,-1.43,94.54,54.4,10.17],atol=.001)
                   and all(bb[i,1]<-18 for i in JPORTS),'Jetson 排针或接口边变更')
             data['outline'] = overall
-            print(f'Jetson 整体 {overall[3:]-overall[:3]}，绕 Z 旋转 180°，接口 +Y，40-pin −X')
+            # 载板四孔由原装支架的四颗螺丝定位。去掉底座、原螺丝，另置天线。
+            axes=set()
+            for face in solids[274].Faces():
+                if face.geomType()=='CYLINDER':
+                    c=face._geomAdaptor().Cylinder()
+                    if abs(c.Radius()-1.375)<EPS and abs(face.BoundingBox().zlen-1.57)<EPS:
+                        axes.add(tuple(round(v,4) for v in c.Location().Coord()[:2]))
+            check(set(MOUNT_HOLES)<=axes,'载板四孔变化')
+            for x,y in MOUNT_HOLES:
+                check(any(np.allclose((b[:2]+b[3:5])/2,(x,y),atol=.001)
+                          for b in bb[1267:1271]),'原支架螺丝位置变化')
+                tool=cq.Solid.makeCylinder(2.32,7,(x,y,-7))
+                for i,b in enumerate(bb[:1380]):
+                    if i in range(1266,1271) or b[2]>=-EPS or min(b[3]-x,x-b[0],b[4]-y,y-b[1])<-2.32:
+                        continue
+                    check(tool.intersect(solids[i]).Volume()<1e-6,f'铜柱碰背面器件 {i}')
+            check(np.allclose(bb[274],[-4,-17,0,96,62,1.57],atol=.001),'载板尺寸变化')
+            print('Jetson 载板 100×79，4×Ø2.75，孔距 86×58，接口 +X，天线另置')
         else:
             check(np.allclose(high-low,[93.2,60.6,22.5],atol=.001)
                   and bb[570,1]<-27 and bb[473,0]<-43 and bb[474,3]>43,'DCar 外形或接口方向变化')
@@ -76,25 +94,26 @@ def vendor_data():
     return data
 
 
-def controllers(jet_center,dc_center,stop,switch):
+def controllers(jet_origin,dc_center,switch,*,z_dcar,z_jetson,z_switches):
     data=vendor_data()
     # 使用原厂接口的独立包围盒，保留实际位置。忽略焊脚、线缆、板上细小元器件。
     jet,dc = data['Jetson'],data['DCar']
     outline = data['outline']
-    ox,oy,oz = jet_center[0]+(outline[0]+outline[3])/2, jet_center[1]+(outline[1]+outline[4])/2, TOP-outline[2]
+    # 先在局部坐标绘制，随后统一转到车尾左侧。Z 取 PCB 下表面。
+    ox,oy,oz = 0,0,z_jetson
     def jb(i):
         x,y,z,u,v,w = jet[i]
         return (ox-u,ox-x,oy-v,oy-y,oz+z,oz+w)
     def db(i):
         x,y,z,u,v,w = dc[i]
-        return (y,v,x,u,82.5-w,82.5-z)
+        return (y,v,x,u,z_dcar+14.5-w,z_dcar+14.5-z)
     dark, silver, green = '#272f39','#b3bdc5','#216f60'
     items = {}
     def add(k,obj,color):
         items[k] = (obj,color)
-    x,u,y,v,z,w = jb(1266)
-    add('Jetson_base',box(x,u,y,v,TOP,oz,2),dark)
-    add('Jetson_PCB',box(*jb(274)),green)
+    pcb=box(*jb(274)).cut(*[disk((-x,-y),2.75,oz-1,oz+3) for x,y in MOUNT_HOLES])
+    add('Jetson_PCB',pcb,green)
+    add('SSD',box(*jb(1377)),dark)
     for idx,i in enumerate(JPORTS):
         x,u,y,v,z,w = jb(i)
         if i==682:
@@ -102,12 +121,11 @@ def controllers(jet_center,dc_center,stop,switch):
             v = oy-outline[1]
         add(f'IO_{i}',box(x,u,y,v,oz+1.57,w),dark if idx==0 else silver)
     x,u,y,v,z,w = jb(277)
-    add('GPIO40',box(x,u,y,v,oz+1.57,w),dark)
-    # 排针靠 HAT 长边，板朝尾端伸展。插座高度与显示屏厚度为预留值。
-    hx,hy = (x+u)/2,(y+v)/2
-    add('HAT_socket',rect((hx,hy),5.08,50.8,w,w+3),dark)
-    add('OLED_HAT',rect((hx-11.6,hy),30.2,65,w+3,w+4.6,2), '#225395')
-    add('OLED_window',rect((hx-12,hy),18,34,w+4.6,w+7.6,1),'#101e29')
+    # 裸露 2×20 排针，外廓沿用原厂 STEP，绝缘座高度和针宽用于示意。
+    seat=box(x,u,y,v,oz+1.57,oz+4.1)
+    pins=[rect((x+1.27+row*2.54,y+1.27+i*2.54),.64,.64,oz+4.1,w)
+          for row in range(2) for i in range(20)]
+    add('GPIO40',seat.fuse(*pins).clean(),dark)
     x,u,y,v,z,w = jb(268)
     add('Orin',box(*jb(2)),green)
     add('heatsink',box(x,u,y,v,oz+12.34,w-10),dark)
@@ -119,67 +137,34 @@ def controllers(jet_center,dc_center,stop,switch):
         blade = box(fan[0]+6.6,fan[0]+16,fan[1]-1.8,fan[1]+1.8,w-8,w-1,1)
         add(f'fan_{i}',blade.rotate((*fan,0),(*fan,1),40*i),dark)
 
+    for key,(part,color) in list(items.items()):
+        items[key]=(part.rotate((0,0,0),(0,0,1),-90).translate((*jet_origin,0)),color)
     # DCar 外壳以底板及边框表示，保留四组左右排线、中央电源及前端插座。
     dx,du,dy,dv,_,_=db(805)
-    add('DCar_floor',box(dx,du,dy,dv,68,72.5,4.3),'#d8dfe1')
+    add('DCar_floor',box(dx,du,dy,dv,z_dcar,z_dcar+4.5,4.3),'#d8dfe1')
     for sy in [-1,1]:
-        add('rim_'+str(sy),rect((0,sy*45.8),48,1.6,72.5,85),'#d8dfe1')
+        add('rim_'+str(sy),rect((0,sy*45.8),48,1.6,z_dcar+4.5,z_dcar+17),'#d8dfe1')
     x,u,y,v,z,w=db(186)
     add('DCar_PCB',box(x,u,y,v,z,w),dark)
-    for i in (399,413,427,441,473,474,475,476,619,620,570):
+    for i in (399,413,427,441,473,474,475,476,619,620,570,669):
         x,u,y,v,_,high=db(i)
         add(f'DCar_port_{i}',box(x,u,y,v,w,high),'#edad34' if i==570 else '#f1e9cf')
     x,u,y,v,z,high=db(806)
-    add('DCar_cover',box(x,u,y,v,82.5,high,2),'#e4e7eb')
+    add('DCar_cover',box(x,u,y,v,z_dcar+14.5,high,2),'#e4e7eb')
     add('DCar_screen',rect((.7,0),31,41,high-.8,high,1),dark)
     # 屏面嵌入盖板。
     items['DCar_cover'] = (items['DCar_cover'][0].cut(items['DCar_screen'][0]),'#e4e7eb')
     for k,(shape,color) in list(items.items()):
         if k.startswith(('DCar','rim_')):
             items[k]=(shape.rotate((0,0,0),(0,0,1),-90).translate((*dc_center,0)),color)
+    # 从板底起算下探深度，给端子留出整板厚的余量。
+    t = z_switches
+    b = t-4
     black = '#222933'
     items.update({
-        'E_stop_lower':(rect(stop,40,30,11.1,64),black),
-        'E_stop_stem':(disk(stop,22,64,76),black),
-        'E_stop':(disk(stop,40.2,76,98),'#ce242e'),
-        'JD03_lower':(rect(switch,29.8,35.8,32.4,64),black),
-        'JD03_stem':(rect(switch,30,22,64,68),black),
-        'JD03_frame':(rect(switch,35.8,29.8,68,71,2),black),
-        'JD03_rocker':(rect(switch,27.6,19.3,71,77.6,1),'#444e5b')
+        'JD03_lower':(rect(switch,35.8,29.8,b-31.6,b),black),
+        'JD03_stem':(rect(switch,22,30,b,t),black),
+        'JD03_frame':(rect(switch,29.8,35.8,t,t+3,2),black),
+        'JD03_rocker':(rect(switch,19.3,27.6,t+3,t+9.6,1),'#444e5b')
     })
     return items
-
-
-
-
-def blank(x0,x1,y0,y1,z0,z1):
-    return cq.Workplane('XY',origin=(x0,y0,z0)).box(x1-x0,y1-y0,z1-z0,centered=False)
-
-
-def radial(x,y,r,lo,hi):
-    return cq.Solid.makeCylinder(r,hi-lo,(x,y,lo))
-
-
-def lidar(CX):
-    TOP=98.
-    CAP, SCAN=TOP+33.90, TOP+26.30
-    # 参考 11 号尺寸图，排线口朝 -X。两颗对角通孔，另一对为底盲孔。
-    shoulder = TOP+21.15
-    body = blank(CX-19.3,CX+19.3,-19.3,19.3,TOP,shoulder).edges('|Z').fillet(4).val()
-    socket = blank(CX-20,CX-16,-4.35,4.35,TOP+2.4,TOP+6.9).val()
-    body = body.cut(socket)
-    for sign in (-1,1):
-        x,y = CX+sign*14.1,sign*14.1
-        body = body.cut(radial(x,y,1.25,TOP-1,shoulder+1),
-                        radial(x,y,2.4,TOP-1,TOP+12.3),
-                        radial(x,y,1.79,shoulder-5.2,shoulder+1),
-                        radial(CX+sign*15.7,-sign*15.7,1.25,TOP-1,TOP+7.2))
-    head = (cq.Workplane('XY',origin=(CX,0,shoulder)).circle(18.1)
-            .extrude(CAP-shoulder).edges('>Z').fillet(.8).val())
-    # 激光中心的视觉标记，不纳入车体包络。
-    ring = cq.Solid.makeTorus(87,.42,(CX,0,SCAN),(0,0,1))
-    return {'T_MINI_base':(body,'#343a43'),'T_MINI_rotor':(head,'#161c23'),
-            'rear_socket':(blank(CX-19,CX-16,-4,4,TOP+2.65,TOP+6.65).val(),'#e1d9c4'),
-            'scan_plane':(ring,'#ff2424')}
-
-

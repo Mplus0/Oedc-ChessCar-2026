@@ -83,6 +83,8 @@ def save(name, items):
     model.export(str(path))
     obj = cq.Assembly.load(str(path)).toCompound()
     require(obj.isValid() and len(obj.Solids())==len(items),name+' STEP 回读失败')
+    require(abs(obj.Volume()-sum(shape.Volume() for _,shape,_ in items))<.001,
+            name+' STEP 体积偏差超限')
     b = obj.BoundingBox()
     print(f'{name}: {len(items)} 实体，X/Y/Z {b.xlen:.6f} × {b.ylen:.6f} × {b.zlen:.6f}')
     return b

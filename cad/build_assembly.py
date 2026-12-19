@@ -1,4 +1,4 @@
-"""生成并排式 P3、独立 P4 与两款整车总装。"""
+"""V3 双层直装与三款深铲总装。"""
 from pathlib import Path
 from itertools import product, combinations
 from math import sqrt,dist
@@ -7,21 +7,24 @@ import cadquery as cq
 import numpy as np
 import trimesh
 
-from vendor.electronics import controllers, lidar
+from p5_camera import gimbal as cam, two_post as mount
+from vendor.electronics import controllers, MOUNT_HOLES
+from p2_chassis.build_p2_chassis import POST as POSTS, TRAVEL, LOCK
+from p1_pusher.build_p1_pusher import FACE, VARIANTS, width_limit
 
 CAD=Path(__file__).resolve().parent
 ROOT=CAD/"assembly"
-DC=(39.1,56.8)
-JET=(0,-43.6)
-ESTOP=(-33,71)
-LOGIC=(-34,33)
-CAMERA=(-90,0)
-P5=[(CAMERA[0]+dx,CAMERA[1]+dy) for dx,dy in product((-10,10),(-12,12))]
-LASER=80.
-POSTS=[(x,s*y) for x,y in [(-102,76),(0,78),(102,76)] for s in (-1,1)]
-FEET=list(product((LASER-23,LASER+23),(-10,10)))
-M2=list(product((LASER-14.1,LASER+14.1),(-14.1,14.1)))
-TIES=list(product((-11.5,89.7),(40,73)))+list(product((-56.5,56.5),(-20,-81)))
+# 两块控制板共用几何中心。原厂 PCB 旋转 +90° 后，原点在中心前 22.5、右 46。
+DC=(-6,0)
+JET=(DC[0]+22.5,DC[1]-46)
+PCB_Z=88
+LOGIC=(0,-74)
+CAMERA=mount.BASE[:2]
+UPPER=[(JET[0]-y,JET[1]+x) for x,y in MOUNT_HOLES]
+ANTENNAS=[(-77,-44),(-77,44)]
+FEED=(DC[0], DC[1]-37)
+P5=mount.FEET
+LEGACY=list(product((59,79),(-12,12)))  # 与试装中板兼容
 TOL=1e-5
 
 def require(ok,message):
@@ -42,37 +45,25 @@ def post(pt,z,h):
             .val().cut(cyl(pt,2.5,z-1,h+2)))
 
 def plate():
-    p=block(0,0,218,184,64,4,6)
+    z=49
     ribs=[]
-    # DCar 四角，端面中段敞开给电机插座。电源口朝 +Y，避开 Jetson 供电插头。
+    cuts=[cyl(t,2.8,z-1,6) for t in UPPER]
+    p=block(0,0,172,172,z,4,6).fuse(block(0,-80,40,24,z,4,4))
+    cuts += [cyl(t,3.4,z-1,6) for t in POSTS+P5+LEGACY]
+    cuts += [block(*LOGIC,22.3,30.3,z-1,6)]
     for sx,sy in product((-1,1),repeat=2):
         x,y=DC[0]+sx*47.1,DC[1]+sy*30.8
-        ribs.extend([block(x+1.25*sx,y-2*sy,2.5,9,68,4),
-                     block(x-4* sx,y+1.25*sy,13,2.5,68,4)])
-    # Jetson 40-pin 侧只挡两端。接口朝车身中间。
-    for x in (-37,0,37):
-        ribs.append(block(x,-90.75,18,2.5,68,5))
-    for y in (-31,-48,-66):
-        ribs.append(block(53.25,y,2.5,10,68,5))
-    for y in (-7,-73):
-        ribs.append(block(-53.25,y,2.5,9,68,5))
-    p=p.fuse(*ribs).clean()
-    cuts=[cyl(t,3.4,63,6) for t in POSTS+FEET+P5]
-    cuts += [cyl(t,6.2,66,3) for t in POSTS]
-    cuts += [cyl(ESTOP,22.4,63,6),block(*LOGIC,30.3,22.3,63,6)]
-    cuts += [block(*pt,3.5,10,63,6,1.5) for pt in TIES]
-    # 中央线槽中间保留横筋；前部独立雷达线槽，两端电机线及右侧扩展线槽。
-    channels=[(-25,12.5,45,11),(25,14,43,14),(80,0,17,12),
-              (-62,37,13,24),(94,56,16,17),(78,-55,20,35),(-84,-45,13,33)]
-    cuts += [block(*spec,63,6,3) for spec in channels]
-    return p.cut(*cuts).clean()
-
-def platform():
-    p=block(LASER,0,54,44,93,5,4)
-    cuts=[cyl((LASER,0),16,92,7)]
-    cuts += [cyl(t,2.3,92,7) for t in M2]
-    cuts += [cyl(t,3.4,92,7) for t in FEET]
-    return p.cut(*cuts).clean()
+        ribs.extend([block(x+1.25*sx,y-3*sy,2.5,7,53,4),
+                     block(x-5*sx,y+sy,11,2,53,4)])
+    ties=product((-58,46),(-19,19))
+    channels=[(-64,0,6.5,25),(DC[0],43,18,11),
+              (*FEED,68,10),(*DC,57,29),
+              (56,-49,39,42),(-57,-50,21,40),
+              (-57,50,21,40),(46,49,32,39),
+              (-23,62,40,15),(-29,-63,17,19)]
+    cuts += [block(*pt,3.5,10,z-1,6,1.5) for pt in ties]
+    cuts += [block(*spec,z-1,6,3) for spec in channels]
+    return p.fuse(*ribs).cut(*cuts).clean()
 
 def circles(s,d,z):
     return [e.arcCenter().toTuple()[:2] for e in s.Edges() if e.geomType()=='CIRCLE'
@@ -115,120 +106,196 @@ def clear(a,b,label):
 def load(folder,filename):
     return cq.Assembly.load(str(CAD/folder/'step'/(filename+'.step')))
 
+def check_removal(parts):
+    """以矩形包络的连续并集校验左移和下取两段，锁钉先独立取下。"""
+    moving={'battery','tray','strap_0','strap_1'}
+    fixed={k:v for k,v in parts.items() if k not in moving and not k.startswith('lock_')}
+    for i,pt in enumerate(LOCK):
+        lock=bbox(parts[f'lock_{i}'])
+        require(abs(lock[2]-.5)<TOL and abs(lock[5]-9)<TOL,'M3×6 锁钉位置')
+        # 额外保留原 Ø10×3 快拆锁钉的拆卸空间。
+        for k,v in {**fixed,**{n:parts[n] for n in moving}}.items():
+            clear(cyl(pt,10,-55,58),v,'螺头下取/'+k)
+            clear(cyl(pt,3,-55,65),v,'螺杆下取/'+k)
+    # x0, x1, y0, y1, z0, z1。边界涵盖绑带搭接、插舌和两只锁耳。
+    boxes=[(-25,25,-58.5,58.5,0,10),(-21,21,-55,55,10,38)]
+    for x,_ in LOCK:
+        boxes.extend([(x-5,x+5,-63,-58.5,1.6,4),(x-6,x+6,58.5,73,3,6)])
+    def box(b):
+        x,u,y,v,z,w=b
+        return cq.Solid.makeBox(u-x,v-y,w-z,(x,y,z))
+    bounds=[box(b) for b in boxes]
+    for k in moving:
+        require(abs(parts[k].cut(*bounds).Volume())<1e-6,k+' 超出拆卸包络')
+    for x,u,y,v,z,w in boxes:
+        for step,area in [('左移',box((x,u,y,v+TRAVEL,z,w))),
+                          ('下取',box((x,u,y+TRAVEL,v+TRAVEL,z-55,w)))]:
+            for k,s in fixed.items():
+                clear(area,s,'带电池托盘'+step+'/'+k)
+    require(parts['tray'].translate((0,0,-1)).intersect(parts['plate']).Volume()>1,
+            '插舌未防脱')
+    print(f'两锁钉可下取，插舌防脱；含电池与两绑带沿 +Y 平移 {TRAVEL} 再沿 −Z 下取 55，连续包络通过')
+
 def main():
     (ROOT/'step').mkdir(parents=True,exist_ok=True)
-    p=export('p3_top_plate','P3_top_plate',plate(),64)
-    deck=export('p4_lidar_mount','P4_lidar_mount',platform(),93)
+    mid=export('p3_top_plate','P3_middle_plate',plate(),49)
     p2=load('p2_chassis','P2_assembly_preview')
     base={k.name:k.toCompound() for k in p2.children}
-    require(len(base)==11,'P2 版本变更')
-    for pts,d,z,obj in [(POSTS,3.4,4,base['plate']),(POSTS+FEET+P5,3.4,64,p),
-                         (POSTS,6.2,68,p),(FEET,3.4,93,deck),(M2,2.3,98,deck)]:
+    require(len(base)==15,'P2 缺件')
+    for pts,d,z,obj in [(POSTS,3.4,4,base['plate']),(POSTS+P5+LEGACY,3.4,49,mid),
+                        (UPPER,2.8,53,mid)]:
         match(pts,circles(obj,d,z))
-    error=match(P5,circles(p,3.4,68))
-    print(f'P5 四孔顶面最大偏差 {error:.6f} mm')
-    print('六主柱、四雷达柱、四 M2 孔位校验通过')
-    upper=cq.Assembly(name='Parallel')
+    require(abs(mid.BoundingBox().zmin-49)<TOL,'层高')
+    print('下层六柱、Jetson 四铜柱、P5 孔位通过')
+    upper=cq.Assembly(name='V3')
     upper.add(p2,name='P2')
-    items={}
+    items=base.copy()
     def add(name,shape,color):
+        require(shape.isValid(),name)
         items[name]=shape
-        upper.add(shape,name=name,color=cq.Color(color) if isinstance(color,str) else color)
-    add('P3_parallel',p,'#526778')
-    add('P4_standalone',deck,'#258d92')
+        upper.add(shape,name=name,color=cq.Color(color))
+    add('L2',mid,'#507588')
+    for i,t in enumerate(ANTENNAS):
+        add(f'WiFi_{i}',block(*t,11,48,53,1),'#252c35')
+        require(abs(block(*t,11,48,49,4).intersect(mid).Volume()-11*48*4)<.001,'天线贴面')
     for i,t in enumerate(POSTS):
-        add(f'main_post_{i}',post(t,4,60),'#cb9e4f')
-    for i,t in enumerate(FEET):
-        add(f'lidar_post_{i}',post(t,68,25),'#cb9e4f')
-    for k,(shape,color) in controllers(JET,DC,ESTOP,LOGIC).items():
+        add(f'lower_{i}',post(t,4,45),'#cb9e4f')
+    for i,t in enumerate(UPPER):
+        brass=(cq.Workplane('XY',origin=(*t,53)).polygon(6,8/sqrt(3))
+               .extrude(PCB_Z-53).val().cut(cyl(t,2.05,52,PCB_Z-51)))
+        add(f'upper_{i}',brass,'#cb9e4f')
+    electronics=controllers(JET,DC,LOGIC,z_dcar=53,z_jetson=PCB_Z,z_switches=53)
+    for k,(shape,color) in electronics.items():
         add(k,shape,color)
-    for k,(shape,color) in lidar(LASER).items():
-        add(k,shape,color)
-    require({'T_MINI_base','T_MINI_rotor','scan_plane','rear_socket'}<=items.keys(),'雷达缺件')
-    for k,a in items.items():
-        require(a.isValid(),k)
-        for n,b in base.items():
-            clear(a,b,k+'/'+n)
-    for (k,a),(n,b) in combinations(items.items(),2):
+    dc=block(*DC,93.2,60.6,53,22.5)
+    match(UPPER,circles(items['Jetson_PCB'],2.75,PCB_Z))
+    for label in ('Jetson_PCB','DCar_floor'):
+        bb=bbox(items[label])
+        center=(bb[:2]+bb[3:5])/2
+        print(f'{label} 中心 X={center[0]:.3f}，Y={center[1]:.3f} mm')
+        require(abs(center[1])<TOL and abs(center[0]-DC[0])<TOL,'控制板未对中')
+    jet=block(JET[0]-22.5,JET[1]+46,79,100,PCB_Z,29.866)
+    # 背面按 5 mm 整体保留，四根铜柱对应原厂螺钉位。
+    back=block(JET[0]-22.5,JET[1]+46,79,100,PCB_Z-5,5)
+    require(back.distance(dc)>=7.5-TOL,'Jetson 背面净空')
+    print('无顶板，M2.5×35 铜柱，载板下方保留 5 mm，至 DCar 余 7.5 mm')
+    core=list(items.values())
+    raw,anchors,lens=cam.gimbal(CAMERA)
+    parts={i:mount.slope(s) for i,s in raw.items()}
+    adapter=export('p5_camera','P5_saddle',mount.saddle(anchors),138)
+    match(P5,circles(adapter,3.4,138))
+    match(anchors,circles(mount.slope(adapter,-30),2.5,153))
+    add('P5_saddle',adapter,'#14797c')
+    for i,t in enumerate(P5):
+        add(f'P5_post_{i}',cyl(t,8,53,85).cut(cyl(t,2.5,52,87)),'#9faeb8')
+    # 厂家组件内部为原始配合关系，整体校验与自制板及车体的外部干涉。
+    module=cq.Assembly(name='P5_camera')
+    for i,s in parts.items():
+        module.add(s,name=f'unit_{i}',color=cq.Color(cam.color(i)))
+    upper.add(module,name='P5_camera')
+    items['P5_camera']=module.toCompound()
+    reserved={f'cam_screw_{i}':mount.slope(cyl(t,4.5,150.5,2.5)) for i,t in enumerate(anchors)}
+    reserved.update({f'cam_head_{i}':cyl(t,6,146,2.5) for i,t in enumerate(P5)})
+    reserved.update({f'servo_head_{i}':mount.slope(cyl(t,4,159.5,2)) for i,t in enumerate(anchors)})
+    # 六根下柱的螺头位于板上，四根铜柱由板下锁紧。
+    reserved.update({f'lower_head_{i}':cyl(t,6.2,53,2.5) for i,t in enumerate(POSTS)})
+    reserved.update({f'upper_head_{i}':cyl(t,6.2,46.5,2.5) for i,t in enumerate(UPPER)})
+    reserved.update({f'nut_{i}':cyl(t,8,39,10) for i,t in enumerate(P5)})
+    reserved.update({f'pcb_head_{i}':cyl(t,5,PCB_Z+1.57,2) for i,t in enumerate(UPPER)})
+    for t in P5:
+        contact=cyl(t,9,49,4).intersect(mid).Volume()
+        require(abs(contact-np.pi*(4.5**2-1.7**2)*4)<.001,'P5 柱脚支承')
+    for n,s in {**items,**reserved}.items():
+        if n not in electronics or n.startswith('JD03'):
+            clear(s,dc,n+'/DCar 包络')
+            if not n.startswith('pcb_head_'):
+                clear(s,jet,n+'/Jetson 包络')
+            if not n.startswith('upper_'):
+                clear(s,back,n+'/背面预留')
+    name='JD03_lower'
+    gaps=[(items[name].distance(s),k) for k,s in
+          {**base,'DCar':dc,
+           **{k:v for k,v in items.items() if k.startswith(('upper_','lower_'))}}.items()]
+    nearest,key=min(gaps)
+    l1=min(g for g,k in gaps if k in base)
+    print(f'{name} 距 {key} {nearest:.2f} mm，距 L1 {l1:.2f} mm')
+    require(min(gaps)[0]>2,'开关净距')
+    require(abs(bbox(items[name])[2]-17.4)<TOL and
+            abs(bbox(items['JD03_frame'])[2]-53)<TOL,'开关安装面')
+    seat=block(*LOGIC,29.8,35.8,49,4).intersect(mid).Volume()
+    require(abs(seat-(29.8*35.8-22.3*30.3)*4)<.001,'开关框支承面')
+    require(bbox(items[name])[1]>-93 and bbox(items[name])[4]<-55,'开关超出电机间区域')
+    print('开关框贴合 L2 顶面 Z=53，下体底端 Z=17.4，上方预留 32×40')
+
+    for side in ('FR','RR'):
+        gap=items[name].distance(base[side+'_MG513P30'])
+        require(gap>2,'开关至电机')
+        print(f'开关下体至 {side} 电机 {gap:.2f} mm')
+    print('P5 两柱孔、斜座四孔、舵机窗口、板下 Ø8×10 通过')
+    for k,s in items.items():
+        x,y,z,u,v,w=bbox(s)
+        if k.startswith('IO_') or k=='DCar_port_570':
+            length=20 if k.startswith('IO_') else 24
+            if k.startswith('IO_'):
+                require(u+length<=86,'Jetson 插头越界')
+                reserved[k+'_plug']=block(u+length/2,(y+v)/2,length,v-y,z,w-z)
+            else:
+                require(v+length<=123.4,'插头超宽')
+                reserved[k+'_plug']=block((x+u)/2,v+length/2,u-x,length,z,w-z)
+        if k=='JD03_rocker':
+            reserved['switch_access']=block(*LOGIC,32,40,w,240-w)
+        if k=='GPIO40':
+            # 按原厂排针全长检查插线空间。
+            reserved['gpio_access']=block((x+u)/2,(y+v)/2,54,8,w,20)
+        if k=='fan_guard':
+            reserved[k+'_access']=block((x+u)/2,(y+v)/2,u-x,v-y,w,240-w)
+    # 接口侧共用下穿槽。Type-C 采用 10×6 的插壳预留截面。
+    reserved['type_c']=block(DC[0],DC[1]-37.3,10,14,58,6)
+    for i in (399,413,427,441):
+        x,y,z,u,v,w=bbox(items[f'DCar_port_{i}'])
+        reserved[f'motor_lead_{i}']=block((x+u)/2,y-8,u-x,16,z,w-z)
+    reserved['feedthrough']=block(*FEED,61,7,45,12)
+    require(len(reserved)==38,'预留区数量')
+    common={**items,**reserved}
+    for (k,a),(n,b) in combinations(common.items(),2):
         clear(a,b,k+'/'+n)
-    # P5 仅校验安装面和板下紧固件空间，不将假想支架导出至装配。
-    pad=block(*CAMERA,32,36,68,6)
-    contact=block(*CAMERA,32,36,64,4).intersect(p).Volume()
-    require(abs(contact-(32*36-4*np.pi*1.7**2)*4)<.001,'P5 底座不平整或有额外开口')
-    for name,obj in items.items():
-        clear(pad,obj,'P5/'+name)
-    for pt in P5:
-        nut=cyl(pt,8,54,10)
-        for name,obj in {**base,**items}.items():
-            clear(nut,obj,'P5 板下/'+name)
-    print('P5 32 × 36 安装面及四孔板下 Ø8 × 10 空间通过')
-    # 额外检查两个整机包围盒，避免轻量模型空隙造成漏检。
-    dc=block(*DC,93.2,60.6,68,22.5)
-    jet=block(*JET,103,90.87688,68,34.76602)
-    for k,v in items.items():
-        if k.startswith(('P3','P4','lidar_post','E_stop','JD03','T_MINI')):
-            clear(v,dc,k+' / DCar')
-            clear(v,jet,k+' / Jetson')
-    for key in ['JD03_lower','E_stop_lower']:
-        s=items[key]
-        gap,nearest=min((s.distance(t),n) for n,t in base.items())
-        col=min(s.distance(items[f'main_post_{i}']) for i in range(6))
-        print(f'{key} 距 {nearest} {gap:.2f} mm，距主柱 {col:.2f} mm')
-        # 急停底缘 Z=11.1，局部跨过 Z=10 的窄边筋，单独核对其余器件。
-        if key=='E_stop_lower':
-            require(s.distance(base['plate'])>=1.1-TOL,'急停至边筋间隙不足')
-            gap=min(s.distance(t) for n,t in base.items() if n!='plate')
-            print(f'急停距其余底层器件 {gap:.2f} mm')
-        require(min(gap,col)>2,'底部净距偏小')
-    gap=bbox(dc)[1]-bbox(jet)[4]
-    print(f'板间净宽 {gap:.2f} mm，雷达台到 DCar 包络 {deck.distance(dc):.2f} mm')
-    require(gap>24 and bbox(deck)[4]<bbox(dc)[1] and bbox(deck)[0]>bbox(jet)[3],'雷达台遮挡')
-    oled_gap=items['E_stop'].distance(items['OLED_HAT'])
-    print(f'急停与 OLED 间距 {oled_gap:.2f} mm')
-    require(oled_gap>4,'急停净距不足')
-    # 独立测量各插头沿插接轴线的直线预留，尚未计线束弯折和插壳加宽。
-    for label,a in items.items():
-        if not (label.startswith('IO_') or label=='DCar_port_570'):
-            continue
-        x0,y0,z0,x1,y1,z1=bbox(a)
-        length = 24 if label=='DCar_port_570' else 20
-        proxy=block((x0+x1)/2,y1+length/2,x1-x0,length,z0,z1-z0)
-        require(y1+length<=123.4,'线束超出轮廓')
-        for k,v in items.items():
-            if k!=label:
-                clear(proxy,v,label+' 预留 / '+k)
-    print('Jetson 六个接口直出 20 mm、DCar 电源直出 24 mm 空间通过')
-    # DCar、Jetson 顶部维护空间，雷达与 HAT 不可占用风扇和屏幕的上方。
-    for label in ['fan_guard','DCar_cover']:
-        x0,y0,z0,x1,y1,z1=bbox(items[label])
-        keep=block((x0+x1)/2,(y0+y1)/2,x1-x0,y1-y0,z1,50)
-        for k,v in items.items():
-            if k!='scan_plane':
-                clear(keep,v,label+' 上方 / '+k)
-    require(abs(bbox(items['scan_plane'])[2]+.42-124.3)<TOL,'扫描高度')
-    body=[v for k,v in items.items() if k!='scan_plane']
-    for code in ['P1B','P1C']:
+    print('全车共用件、P5、Jetson 6×20、DCar 24、四路电机、Type-C 14、下穿槽、GPIO40 上方 54×8×20、风扇和逻辑开关上方净空通过')
+    mount.pitch_samples(raw,lens,FACE,{k:v for k,v in common.items() if k!='P5_camera'},clear)
+    require(max(bbox(s)[5] for s in core)+10<=150,'无相机车高')
+    for code in VARIANTS:
         mobile=load('p1_pusher',code+'_on_P2_preview')
-        demo=cq.Assembly(name=code+'_parallel')
-        demo.add(upper,name='P2_P3_P4')
-        chassis=[]
+        demo=cq.Assembly(name=code+'_V3')
+        demo.add(upper,name='stack')
+        extra={}
         for node in mobile.children:
             if node.name in ['P2','ground'] or node.name.startswith('piece_'):
                 continue
             s=node.toCompound()
-            chassis.append(s)
-            for k,a in items.items():
+            for k,a in {**common,**extra}.items():
                 clear(s,a,k+'/'+node.name)
+            extra[node.name]=s
             demo.add(node,name=node.name)
-        require(len(chassis)==9,'缺轮组或推板')
+        require(len(extra)==9 and code in extra,'缺轮组或推板')
+        check_removal({**common,**extra})
+        if code=='P1E':
+            for side in ('FR','RR'):
+                wheel=next(v for k,v in extra.items() if k.startswith(side+'_wheel_'))
+                gap=wheel.distance(items[name])
+                require(gap>2,'开关至车轮')
+                print(f'开关下体至 {side} 麦轮 {gap:.2f} mm')
         path=ROOT/'step'/(code+'_full.step')
         demo.export(str(path))
-        read=cq.Assembly.load(str(path)).toCompound()
+        loaded=cq.Assembly.load(str(path))
+        labels={name.split('/')[-1] for _,name,_,_ in loaded}
+        require({'tray','strap_0','strap_1','lock_0','lock_1','P5_saddle','P5_post_0','P5_post_1',*(f'unit_{i}' for i in parts)}<=labels,'云台回读缺件')
+        require('GPIO40' in labels and not any(n.startswith(('OLED_', 'HAT_')) for n in labels),
+                '总装应保留裸排针并移除 OLED 扩展板')
+        read=loaded.toCompound()
         require(read.isValid() and len(read.Solids())==len(demo.toCompound().Solids()),'总装 STEP')
-        b=cq.Compound.makeCompound(body+chassis+[p2.toCompound()]).BoundingBox()
-        require(b.xlen<=285 and b.ylen<=250 and abs(b.zlen-141.9)<TOL,'包络超限')
-        print(f'{code} 无正体积干涉，整车 {b.xlen:.3f} × {b.ylen:.3f} × {b.zlen:.3f} mm')
-    print('全部通过')
+        b=read.BoundingBox()
+        require(b.xlen<=285 and b.ylen<=width_limit(code)+TOL and b.zlen<=240,'包络超限')
+        print(f'{code} 云台与车身无正体积干涉，整车 {b.xlen:.3f} × {b.ylen:.3f} × {b.zlen:.3f} mm')
+    print('全部通过，包络及干涉检查含 P5 双柱前倾 30°、舵机零位，不含外挂稳压模块和实际线束')
 
 if __name__=='__main__':
     main()

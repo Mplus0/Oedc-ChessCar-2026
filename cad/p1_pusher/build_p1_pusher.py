@@ -13,12 +13,22 @@ GROUND, LOW = -10., -6.
 # 顶沿离地高度，依次为后壁、翼板、圆头。独立于安装法兰。
 BACK_TOP, WING_TOP, NOSE_TOP = 20., 18., 16.
 HIGH, SIDE, NOSE = (GROUND+h for h in (BACK_TOP,WING_TOP,NOSE_TOP))
-REAR, WALL = 109., 4.
+REAR, WALL = 86., 4.
 FACE = REAR + WALL
-OPENING, BACK, ANGLE = 236., 150., 40.
-SQUARE_DEPTH = 60.
-HOLES = [(102., y) for y in (-50., -20., 20., 50.)]
-CLEAR_D, HEAD_D, HEAD_DEPTH = 3.4, 6.2, 2.5
+BACK, ANGLE = 160., 20.
+# 直框净宽、棋子中心 Y、颜色。双棋版带导入口。
+VARIANTS = {
+    'P1E': (284., (-105., -35., 35., 105.), '#df792b'),
+    'P1D': (BACK, (-35., 35.), '#df792b'),
+    'P1C_deep': (236., (-69., 0., 69.), '#158e94'),
+}
+
+def width_limit(code):
+    return 292. if code == 'P1E' else 250.
+
+SQUARE_DEPTH = 100.
+HOLES = [(79., y) for y in (-50., -20., 20., 50.)]
+CLEAR_D, HEAD_D, HEAD_DEPTH = 3.4, 6.6, 2.6
 INNER_R, OUTER_R = 6., 4.
 EPS = 1e-5
 
@@ -30,35 +40,42 @@ def check(ok, msg):
 
 def flange():
     base = cq.Workplane('XY', origin=(0, 0, LOW))
-    f = base.center(101.5, 0).rect(15, 110).extrude(-LOW)
+    f = base.center(78.5, 0).rect(15, 110).extrude(-LOW)
     f = f.edges('|Z and <X').fillet(4)
     for diameter, depth in ((CLEAR_D, -LOW), (HEAD_D, HEAD_DEPTH)):
         f = f.cut(base.pushPoints(HOLES).circle(diameter/2).extrude(depth))
     return f
 
 
-def pusher(square):
+def pusher(square, opening):
     # 上半轮廓的平行翼面用法向量偏移。R2 半圆与两侧相切，最大 X 锁定在 tip。
     a = radians(0 if square else ANGLE)
-    y = (OPENING if square else BACK)/2
-    depth = SQUARE_DEPTH if square else (OPENING-BACK)/2/tan(a)
+    y = opening/2
+    depth = SQUARE_DEPTH if square else 95.
     tip = FACE + depth
     r = WALL/2
     k = (1-sin(a))/cos(a)
-    outer_y = y + WALL*k
-    cx, cy = tip-r, OPENING/2+r*k
+    outer_y = y + WALL
+    bend = FACE + 65
+    mouth = y + (tip-bend)*tan(a)
+    cx, cy = tip-r, mouth+r*k
     dx, dy = r*sin(a), -r*cos(a)
     half = (cq.Workplane('XY', origin=(0, 0, LOW))
-            .moveTo(REAR, 0).lineTo(FACE, 0).lineTo(FACE, y)
-            .lineTo(cx+dx, cy+dy).threePointArc((tip, cy), (cx-dx, cy-dy))
-            .lineTo(REAR, outer_y).close().extrude(HIGH-LOW))
+            .moveTo(REAR, 0).lineTo(FACE, 0).lineTo(FACE, y))
+    if not square:
+        half = half.lineTo(bend,y)
+    half = half.lineTo(cx+dx, cy+dy).threePointArc((tip, cy), (cx-dx, cy-dy))
+    if not square:
+        half = half.lineTo(bend-WALL*tan(a/2),outer_y)
+    half = half.lineTo(REAR, outer_y).close().extrude(HIGH-LOW)
+    print(f"内深 {depth} mm，圆头内切点间宽 {2*(cy+dy):.3f} mm")
     for x, yy, radius in ((FACE, y, INNER_R), (REAR, outer_y, OUTER_R)):
         half = half.edges(cq.selectors.NearestToPointSelector((x, yy, 0))).fillet(radius)
     # 两道 10 mm 过渡，折弯圆角上方保持平整；仅切削上缘，推面全高竖直。
     check(HIGH > SIDE > NOSE > LOW and tip-16 > FACE+17, '高度或过渡段无效')
     profile = [(REAR-1,LOW-1),(tip+1,LOW-1),(tip+1,NOSE),(tip-6,NOSE),
                (tip-16,SIDE),(FACE+17,SIDE),(FACE+7,HIGH),(REAR-1,HIGH)]
-    cap = cq.Workplane('XZ').polyline(profile).close().extrude(OPENING,both=True)
+    cap = cq.Workplane('XZ').polyline(profile).close().extrude(opening,both=True)
     half = half.intersect(cap)
     part = half.union(half.mirror('XZ')).union(flange()).val()
     return part, tip, 2*(cy+r)
@@ -70,7 +87,7 @@ def centers(shape, z, diameter):
         if edge.geomType() != 'CIRCLE' or not edge.IsClosed():
             continue
         x, y, h = edge.arcCenter().toTuple()
-        if abs(h-z) < EPS and abs(2*edge.radius()-diameter) < EPS and abs(x-102) < 1 and abs(y)<55:
+        if abs(h-z) < EPS and abs(2*edge.radius()-diameter) < EPS and abs(x-79) < 1 and abs(y)<55:
             result.append((x, y))
     check(len(result) == 4, f'Z={z} Ø{diameter} 快换孔数量错误')
     return sorted(result, key=lambda xy: xy[1])
@@ -143,7 +160,7 @@ def drive(chassis, plate):
     for tag in TAGS:
         sx,sy = (1 if tag[0]=='F' else -1), (1 if tag[1]=='L' else -1)
         x,y,z,tip = axis_data(parts[tag+'_MG513P30'])
-        check(np.allclose([x,y,z,tip],[sx*69.2,81+shoulder,22.5,81+end],
+        check(np.allclose([x,y,z,tip],[sx*47.7,81+shoulder,22.5,81+end],
                           atol=EPS,rtol=0), tag+' 轴端位置异常')
         start = y+SHOULDER_GAP
         check(start+12>=tip and start+18<=INNER_Y+14+EPS,tag+' 套入深度错误')
@@ -163,7 +180,7 @@ def drive(chassis, plate):
     return output
 
 
-def check_preview(path, n, expected_length):
+def check_preview(path, code, n, expected_length, expected_width):
     scene = cq.Assembly.load(str(path))
     items = {node.name:node.toCompound() for node in scene.children}
     floor = items['ground'].BoundingBox()
@@ -181,23 +198,31 @@ def check_preview(path, n, expected_length):
         if name.startswith('piece_'):
             check(abs(b.zmin-GROUND)<EPS and abs(b.zmax-7)<EPS,'棋子未贴地')
     check(len(zmins)==4 and all(abs(z-GROUND)<EPS for z in zmins),'麦轮未贴地')
-    check(len(fronts)==2 and all(abs(x-101.7)<EPS and abs(REAR-x-7.3)<EPS for x in fronts),
+    check(len(fronts)==2 and all(abs(x-80.2)<EPS and abs(REAR-x-5.8)<EPS for x in fronts),
           '前轮净空错误')
     body = cq.Compound.makeCompound([p for k,p in items.items()
                                     if k!='ground' and not k.startswith('piece_')])
     b = body.BoundingBox()
-    check(abs(b.ylen-246.8)<EPS and abs(b.xlen-expected_length)<EPS
-          and b.ylen<=250 and b.xlen<=285,'装配包络错误')
-    check(len(scene.toCompound().Solids())==15+1+44+1+n and scene.toCompound().isValid(),
+    check(abs(b.ylen-expected_width)<EPS and abs(b.xlen-expected_length)<EPS
+          and b.ylen<=width_limit(code)+EPS and b.xlen<=285,'装配包络错误')
+    check(len(scene.toCompound().Solids())==19+1+44+1+n and scene.toCompound().isValid(),
           '预览回读异常')
-    print(f'  STEP 回读：四轮与 {n} 枚棋子 Zmin=-10.000，前轮 Xmax=101.700，止口净空 7.300')
+    print(f'  STEP 回读：四轮与 {n} 枚棋子 Zmin=-10.000，前轮 Xmax=80.200，止口净空 5.800')
     print(f'  含轮长×宽 {b.xlen:.3f} × {b.ylen:.3f} mm；底板离地 10，推板底沿 {LOW-GROUND:g} mm，后壁/翼/圆头顶沿 {BACK_TOP:g}/{WING_TOP:g}/{NOSE_TOP:g} mm')
 
 
-def build(square, plate, chassis, running, preview_only):
-    code, name, color = (('P1C', 'P1C_square_frame', '#158e94') if square else
-                         ('P1B', 'P1B_wide_sweeper', '#df792b'))
-    raw, tip, width = pusher(square)
+def build(code, plate, chassis, running, preview_only):
+    opening, positions, color = VARIANTS[code]
+    name = code
+    square = code != 'P1D'
+    raw, tip, width = pusher(square, opening)
+    expected_width = max(246.8, opening+2*WALL)
+    if code == 'P1E':
+        check(len(positions)==4 and opening-4*67==16 and width==292, '四棋横排尺寸错误')
+        gap = opening/2-max(map(abs,positions))-33.5
+        spacing = min(b-a-67 for a,b in zip(positions,positions[1:]))
+        check(min(gap,spacing)>0,'四棋横排余量不足')
+        print(f'四棋横排，两侧各 {gap} mm，棋间 {spacing} mm')
     if preview_only:
         s = cq.importers.importStep(str(STEP/(name+'.step'))).val()
         check(s.isValid() and abs(s.Volume()-raw.Volume())<.001,'推板与当前参数不一致')
@@ -205,7 +230,7 @@ def build(square, plate, chassis, running, preview_only):
         s = export_part(name, raw)
     b = s.BoundingBox()
     check(np.allclose([b.xmin,b.xmax,b.ymin,b.ymax,b.zmin,b.zmax],
-                      [94,tip,-width/2,width/2,LOW,HIGH], atol=EPS, rtol=0), '推板轮廓错误')
+                      [71,tip,-width/2,width/2,LOW,HIGH], atol=EPS, rtol=0), '推板轮廓错误')
     check(LOW-GROUND == 4, '离地错误')
     for x,z in ((REAR+2,HIGH),(FACE+20,SIDE),(tip-2,NOSE)):
         band = s.intersect(cq.Solid.makeBox(.2,300,40,(x-.1,-150,-15)))
@@ -218,6 +243,8 @@ def build(square, plate, chassis, running, preview_only):
                    and min(abs(e.arcCenter().z-h) for h in (HIGH,NOSE))<EPS)
     check(np.allclose(radii, sorted([WALL/2, INNER_R, OUTER_R]*2)), '圆角半径错误')
     ref = centers(plate, 0, CLEAR_D)
+    check(HEAD_DEPTH>2.5 and HEAD_D>6,'盘头余量')
+    print(f'前铲平底沉孔 Ø{HEAD_D} 深 {HEAD_DEPTH}，M3×12 穿过底板后余 {12-(-LOW-HEAD_DEPTH+4):.1f} mm')
     error = max(dist(x,y) for group in [HOLES,centers(plate,4,CLEAR_D),
                 centers(s,0,CLEAR_D),centers(s,LOW+HEAD_DEPTH,CLEAR_D),
                 centers(s,LOW,HEAD_D),centers(s,LOW+HEAD_DEPTH,HEAD_D)]
@@ -227,7 +254,7 @@ def build(square, plate, chassis, running, preview_only):
     solids = base.Solids()
     check({f'{tag}_MG513P30' for tag in ('FL','FR','RL','RR')}
           .issubset({child.name for child in chassis.children}), '缺少厂家电机')
-    check(len(solids) == 15 and base.isValid(), 'P2 装配不完整')
+    check(len(solids) == 19 and base.isValid(), 'P2 装配不完整')
     no_overlap(s, plate, '独立底板')
     for i, part in enumerate(solids):
         no_overlap(s, part, f'P2 实体 {i}')
@@ -236,11 +263,11 @@ def build(square, plate, chassis, running, preview_only):
     print(code+' 与四个麦轮及四个联轴器无正体积干涉')
     envelope = cq.Compound.makeCompound([s,base]+[v[2] for v in running.values()]).BoundingBox()
     length, span = envelope.xlen, envelope.ylen
-    check(length <= 285 and span <= 250 and abs(length-tip-109)<EPS, '装配外廓超限')
+    check(length <= 285 and span <= width_limit(code)+EPS and abs(length-tip-86)<EPS, '装配外廓超限')
     if square:
-        check(abs(length-282)<EPS and abs(span-246.8)<EPS, '方框尺寸错误')
+        check(abs(length-276)<EPS and abs(span-expected_width)<EPS, '方框尺寸错误')
     print(f'  同心偏差 {error:.8f} mm | 与独立底板及 P2 全部 {len(solids)} 个实体无体积干涉')
-    # 棋子独立于包络检查，棋底落在真实地面，后缘距工作面 0.5。
+    # 棋子独立于包络检查，棋底落在真实地面，后缘紧贴工作面。
     demo = cq.Assembly(name=code+'_on_P2')
     demo.add(chassis, name='P2')
     demo.add(s, name=name, color=cq.Color(color))
@@ -250,8 +277,8 @@ def build(square, plate, chassis, running, preview_only):
     ground = cq.Solid.makeBox(340,300,1,(-134,-150,GROUND-1))
     demo.add(ground,name='ground',color=cq.Color(216/255,220/255,224/255,.32))
     pieces = []
-    for i, y in enumerate((-69,0,69) if square else (-35,35)):
-        piece = cq.Solid.makeCylinder(33.5,17,(FACE+34,y,GROUND))
+    for i, y in enumerate(positions):
+        piece = cq.Solid.makeCylinder(33.5,17,(FACE+33.5,y,GROUND))
         no_overlap(piece, s, '棋子与推板')
         no_overlap(piece, base, '棋子与底盘')
         # 棋子从原位上移至完全高过后壁的扫掠体；另检验后缘紧贴推面时的脱离。
@@ -264,7 +291,7 @@ def build(square, plate, chassis, running, preview_only):
         no_overlap(u,v,'棋子之间')
     path = STEP/(code+'_on_P2_preview.step')
     demo.export(str(path))
-    check_preview(path,len(pieces),tip+109)
+    check_preview(path,code,len(pieces),tip+86,expected_width)
 
 
 def main():
@@ -277,8 +304,8 @@ def main():
     plate = cq.importers.importStep(str(P2/'P2_bottom_plate.step')).val()
     chassis = cq.Assembly.load(str(P2/'P2_assembly_preview.step'))
     running = drive(chassis, plate)
-    for square in (False, True):
-        build(square, plate, chassis, running, args.preview_only)
+    for code in VARIANTS:
+        build(code, plate, chassis, running, args.preview_only)
     print('全部通过。包络不含示意棋子、参考地面、紧固件或上层设备。')
 
 
