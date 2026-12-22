@@ -40,7 +40,7 @@ PYTHON="$HOME/.venvs/oedc-cad/bin/python"
   - SHA-256 `b6ee978d5c1a8f353d03ddae59e7cbac0214f14e3ff85b1d0596206bd88e6769`
 - [Jetson Orin Nano DevKit (P3768)](vendor/Jetson_Orin_Nano_P3768_DevKit.step) 来自 NVIDIA 官方 `P3766-P3768SKU4-P3767ENVELOPE.stp`，仅更改文件名（1393 个实体，实测精确外廓 **103.000 × 90.877 × 34.766 mm**，Z 范围 `-4.900..+29.866`）。
   - SHA-256 `02dafef626d5ac6ee029d1ead431d6096c27c7c51fef6b49d5189e1765fb9d2f`
-- [DCar V3 Pro](vendor/DCar_V3_Pro.step) 来自点浮官方 `2CDzongzhuang.stp`，仅更改文件名（810 个实体，外壳平面 **93.200 × 60.600 mm**，规格图厚 23 mm，STEP 实体厚 22.5 mm，含辅助几何的 86.5 mm 不作机身高度）。
+- [DCar PLUS V3](vendor/DCar_V3_Pro.step) 来自点浮官方 `2CDzongzhuang.stp`，仅更改文件名（810 个实体，外壳平面 **93.200 × 60.600 mm**，规格图厚 23 mm，STEP 实体厚 22.5 mm，含辅助几何的 86.5 mm 不作机身高度）。
   - SHA-256 `4399f0f6215db70d0fc97e9d5bb3d6173c3ff8dd8f55f37a0d6dac44dac2fa47`
 
 ## 含轮预览
