@@ -14,15 +14,15 @@ from p1_pusher.build_p1_pusher import FACE, VARIANTS, width_limit
 
 CAD=Path(__file__).resolve().parent
 ROOT=CAD/"assembly"
-# 两块控制板共用几何中心。原厂 PCB 旋转 +90° 后，原点在中心前 22.5、右 46。
-DC=(-6,0)
-JET=(DC[0]+22.5,DC[1]-46)
+# 两板同心，Jetson 原厂 PCB 中心 (46,22.5)，绕 Z 转 180°。
+DC=(-6,16)
+JET=(DC[0]+46,DC[1]+22.5)
 PCB_Z=88
 LOGIC=(0,-74)
 CAMERA=mount.BASE[:2]
-UPPER=[(JET[0]-y,JET[1]+x) for x,y in MOUNT_HOLES]
+UPPER=[(JET[0]-x,JET[1]-y) for x,y in MOUNT_HOLES]
 ANTENNAS=[(-77,-44),(-77,44)]
-FEED=(DC[0], DC[1]-37)
+FEEDS=[(DC[0]-1,DC[1]+sy*55) for sy in (-1,1)]
 P5=mount.FEET
 LEGACY=list(product((59,79),(-12,12)))  # 与试装中板兼容
 TOL=1e-5
@@ -52,15 +52,14 @@ def plate():
     cuts += [cyl(t,3.4,z-1,6) for t in POSTS+P5+LEGACY]
     cuts += [block(*LOGIC,22.3,30.3,z-1,6)]
     for sx,sy in product((-1,1),repeat=2):
-        x,y=DC[0]+sx*47.1,DC[1]+sy*30.8
-        ribs.extend([block(x+1.25*sx,y-3*sy,2.5,7,53,4),
-                     block(x-5*sx,y+sy,11,2,53,4)])
-    ties=product((-58,46),(-19,19))
-    channels=[(-64,0,6.5,25),(DC[0],43,18,11),
-              (*FEED,68,10),(*DC,57,29),
-              (56,-49,39,42),(-57,-50,21,40),
-              (-57,50,21,40),(46,49,32,39),
-              (-23,62,40,15),(-29,-63,17,19)]
+        x,y=DC[0]+sx*30.8,DC[1]+sy*47.1
+        ribs.extend([block(x+sx,y-5*sy,2,11,53,4),
+                     block(x-2*sx,y+1.25*sy,5,2.5,53,4)])
+    ties=product((DC[0]-35,DC[0]+35),(DC[1]-16,DC[1]+16))
+    channels=[(*pt,52,10) for pt in FEEDS]
+    channels += [(*DC,39,66),(-59,17,16,52),(51,17,11,50),
+                 (-52,-45,31,42),(52,-50,42,38),
+                 (-53,68,30,20),(55,68,32,20),(0,-22,32,8)]
     cuts += [block(*pt,3.5,10,z-1,6,1.5) for pt in ties]
     cuts += [block(*spec,z-1,6,3) for spec in channels]
     return p.fuse(*ribs).cut(*cuts).clean()
@@ -167,16 +166,16 @@ def main():
     electronics=controllers(JET,DC,LOGIC,z_dcar=53,z_jetson=PCB_Z,z_switches=53)
     for k,(shape,color) in electronics.items():
         add(k,shape,color)
-    dc=block(*DC,93.2,60.6,53,22.5)
+    dc=block(*DC,60.6,93.2,53,22.5)
     match(UPPER,circles(items['Jetson_PCB'],2.75,PCB_Z))
     for label in ('Jetson_PCB','DCar_floor'):
         bb=bbox(items[label])
         center=(bb[:2]+bb[3:5])/2
         print(f'{label} 中心 X={center[0]:.3f}，Y={center[1]:.3f} mm')
-        require(abs(center[1])<TOL and abs(center[0]-DC[0])<TOL,'控制板未对中')
-    jet=block(JET[0]-22.5,JET[1]+46,79,100,PCB_Z,29.866)
+        require(abs(center[1]-DC[1])<TOL and abs(center[0]-DC[0])<TOL,'控制板未对中')
+    jet=block(*DC,100,79,PCB_Z,29.866)
     # 背面按 5 mm 整体保留，四根铜柱对应原厂螺钉位。
-    back=block(JET[0]-22.5,JET[1]+46,79,100,PCB_Z-5,5)
+    back=block(*DC,100,79,PCB_Z-5,5)
     require(back.distance(dc)>=7.5-TOL,'Jetson 背面净空')
     print('无顶板，M2.5×35 铜柱，载板下方保留 5 mm，至 DCar 余 7.5 mm')
     core=list(items.values())
@@ -237,29 +236,36 @@ def main():
         if k.startswith('IO_') or k=='DCar_port_570':
             length=20 if k.startswith('IO_') else 24
             if k.startswith('IO_'):
-                require(u+length<=86,'Jetson 插头越界')
-                reserved[k+'_plug']=block(u+length/2,(y+v)/2,length,v-y,z,w-z)
-            else:
-                require(v+length<=123.4,'插头超宽')
+                require(v+length<=86,'Jetson 插头越界')
                 reserved[k+'_plug']=block((x+u)/2,v+length/2,u-x,length,z,w-z)
+            else:
+                length+=x-(DC[0]-30.3)
+                require(x-length>=-86,'XT30 插头越界')
+                reserved[k+'_plug']=block(x-length/2,(y+v)/2,length,v-y,z,w-z)
         if k=='JD03_rocker':
             reserved['switch_access']=block(*LOGIC,32,40,w,240-w)
         if k=='GPIO40':
             # 按原厂排针全长检查插线空间。
-            reserved['gpio_access']=block((x+u)/2,(y+v)/2,54,8,w,20)
+            reserved['gpio_access']=block((x+u)/2,(y+v)/2,8,54,w,20)
         if k=='fan_guard':
             reserved[k+'_access']=block((x+u)/2,(y+v)/2,u-x,v-y,w,240-w)
-    # 接口侧共用下穿槽。Type-C 采用 10×6 的插壳预留截面。
-    reserved['type_c']=block(DC[0],DC[1]-37.3,10,14,58,6)
-    for i in (399,413,427,441):
+    # 从插座面起保守覆盖到壳外指定距离。壳内实际通道另见 check_dcar_openings。
+    x,y,z,u,v,w=bbox(items['DCar_port_669'])
+    length=DC[0]+30.3+14-u
+    reserved['type_c']=block(u+length/2,(y+v)/2,length,10,z,6)
+    for motor,i,sy,sx in [('M1',476,1,1),('M4',474,1,-1),('M2',473,-1,1),('M3',475,-1,-1)]:
         x,y,z,u,v,w=bbox(items[f'DCar_port_{i}'])
-        reserved[f'motor_lead_{i}']=block((x+u)/2,y-8,u-x,16,z,w-z)
-    reserved['feedthrough']=block(*FEED,61,7,45,12)
-    require(len(reserved)==38,'预留区数量')
+        edge=v if sy>0 else y
+        require(sy*(edge-DC[1])>43 and sx*((x+u)/2-DC[0])>0,motor+' 插座方向')
+        length=46.6+16-sy*(edge-DC[1])
+        reserved[motor+'_plug']=block((x+u)/2,edge+sy*length/2,u-x,length,z,w-z)
+    for i,pt in enumerate(FEEDS):
+        reserved[f'feedthrough_{i}']=block(*pt,49,7,45,12)
+    require(len(reserved)==39,'预留区数量')
     common={**items,**reserved}
     for (k,a),(n,b) in combinations(common.items(),2):
         clear(a,b,k+'/'+n)
-    print('全车共用件、P5、Jetson 6×20、DCar 24、四路电机、Type-C 14、下穿槽、GPIO40 上方 54×8×20、风扇和逻辑开关上方净空通过')
+    print('全车共用件、P5、Jetson 6×20、XT30 −X 24、M1/M4 +Y 与 M2/M3 −Y 各 16、Type-C 14、下穿槽、GPIO40 上方 8×54×20、风扇和JD03-A1上方净空通过')
     mount.pitch_samples(raw,lens,FACE,{k:v for k,v in common.items() if k!='P5_camera'},clear)
     require(max(bbox(s)[5] for s in core)+10<=150,'无相机车高')
     for code in VARIANTS:

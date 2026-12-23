@@ -1,6 +1,6 @@
 # OEDC 2026 · 光电象棋车 V3
 
-[机械设计与重建](cad/README.md) · [打印清单](docs/08_整车3D打印清单.md) · [紧固件](docs/09_紧固件清单.md) · [系统方案](docs/README.md) · [硬件图纸](docs/hardware_specs/README.md)
+[机械设计与重建](cad/README.md) · [打印清单](docs/08_整车3D打印清单.md) · [紧固件](docs/09_紧固件清单.md) · [系统方案](docs/README.md) · [MuJoCo 手动仿真](sim/README.md) · [硬件图纸](docs/hardware_specs/README.md)
 
 V3 采用双层短轴底盘。L1 采用[底部快拆电池托盘](cad/p2_chassis/README.md)，横置电池、四电机和麦轮。L2 上的 DCar 和 Jetson 载板中心同为 (−6, 0) mm，位于纵向中轴线。Jetson 通过四根 M2.5×35 铜柱直装，40 针排针留空。JD03-A1 开关下体嵌入右侧前后电机之间。前缘中线通过 [P5 双柱前倾座](cad/p5_camera/README.md) 安装精巧双轴云台和 USB 相机。[查看云台近景](cad/assembly/camera.png)。
 

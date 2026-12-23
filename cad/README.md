@@ -8,8 +8,8 @@
 |---|---|---|
 | [L1 底盘](p2_chassis/README.md) | 172 × 172，Z=0…4 | 电机座 X=±55，轴心 X=±47.7。轴距 95.4，轮间净距 30.4 |
 | [P2 快拆托盘](p2_chassis/README.md) | 50 × 136 × 10，底面 Z=0 | [拆除两颗锁钉](assembly/bottom.png)，向 +Y 平移 5.5 后[向下取出](assembly/release.png) |
-| [L2 中板](p3_top_plate/README.md) | 172 × 178，Z=49…53 | 6 根 M3×45，DCar、嵌入式开关和前置 P5 孔位 |
-| [Jetson 直装](p3_top_plate/README.md) | 载板 79 × 100，底面 Z=88 | 四根 M2.5×35 铜柱直连 L2，与 DCar 同心 (−6, 0)，40 针排针留空 |
+| [L2 中板](p3_top_plate/README.md) | 172 × 178，Z=49…53 | 6 根 M3×45，DCar 0° 正装（丝印前方 +X、XT30 −X）、嵌入式开关和前置 P5 孔位 |
+| [Jetson 直装](p3_top_plate/README.md) | 载板 100 × 79，底面 Z=88 | 四根 M2.5×35 铜柱直连 L2，与 DCar 同心 (−6, +16)，六口朝 +Y，GPIO40 朝 −X |
 | [P5 精巧云台](p5_camera/README.md) | 30° 斜座 Z=138…163，零位镜筒前缘离地 172.83 | 两根 Ø8 × 85 铝柱，孔距 46，[装配近景](assembly/camera.png) |
 | [P1 开放推板](p1_pusher/README.md) | 推面 X=90，底沿 Z=−6 | [P1E 四棋主版](assembly/step/P1E_full.step) 276 × 292 × 221.222，另有 [P1D 整车](assembly/step/P1D_full.step) 271 × 246.8 × 221.222 或 [三棋整车](assembly/step/P1C_deep_full.step) 276 × 246.8 × 221.222 |
 
@@ -24,6 +24,7 @@ PYTHON="$HOME/.venvs/oedc-cad/bin/python"
 "$PYTHON" -B cad/vendor/build_wheel_coupler.py
 "$PYTHON" -B cad/p2_chassis/build_p2_chassis.py
 "$PYTHON" -B cad/p1_pusher/build_p1_pusher.py
+"$PYTHON" -B cad/vendor/electronics.py
 "$PYTHON" -B cad/build_assembly.py
 "$PYTHON" -B cad/render.py
 "$PYTHON" -B cad/pack_print.py

@@ -1,0 +1,6 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")"
+export UV_CACHE_DIR="$PWD/.local/cache" UV_PYTHON_INSTALL_DIR="$PWD/.local/python"
+export UV_MANAGED_PYTHON=1 UV_NATIVE_TLS=true
+exec "$PWD/.local/bin/uv" "$@"

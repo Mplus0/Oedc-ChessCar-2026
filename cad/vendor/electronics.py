@@ -72,7 +72,7 @@ def vendor_data():
                         continue
                     check(tool.intersect(solids[i]).Volume()<1e-6,f'铜柱碰背面器件 {i}')
             check(np.allclose(bb[274],[-4,-17,0,96,62,1.57],atol=.001),'载板尺寸变化')
-            print('Jetson 载板 100×79，4×Ø2.75，孔距 86×58，接口 +X，天线另置')
+            print('Jetson 载板 100×79，4×Ø2.75，孔距 86×58，接口 +Y，天线另置')
         else:
             check(np.allclose(high-low,[93.2,60.6,22.5],atol=.001)
                   and bb[570,1]<-27 and bb[473,0]<-43 and bb[474,3]>43,'DCar 外形或接口方向变化')
@@ -99,7 +99,7 @@ def controllers(jet_origin,dc_center,switch,*,z_dcar,z_jetson,z_switches):
     # 使用原厂接口的独立包围盒，保留实际位置。忽略焊脚、线缆、板上细小元器件。
     jet,dc = data['Jetson'],data['DCar']
     outline = data['outline']
-    # 先在局部坐标绘制，随后统一转到车尾左侧。Z 取 PCB 下表面。
+    # 先在局部坐标绘制，Jetson 绕 Z 转 180°，DCar 原厂 (Y,X,−Z) 对应车体 (X,Y,Z)。Z 取 PCB 下表面。
     ox,oy,oz = 0,0,z_jetson
     def jb(i):
         x,y,z,u,v,w = jet[i]
@@ -138,12 +138,13 @@ def controllers(jet_origin,dc_center,switch,*,z_dcar,z_jetson,z_switches):
         add(f'fan_{i}',blade.rotate((*fan,0),(*fan,1),40*i),dark)
 
     for key,(part,color) in list(items.items()):
-        items[key]=(part.rotate((0,0,0),(0,0,1),-90).translate((*jet_origin,0)),color)
+        items[key]=(part.translate((*jet_origin,0)),color)
     # DCar 外壳以底板及边框表示，保留四组左右排线、中央电源及前端插座。
     dx,du,dy,dv,_,_=db(805)
     add('DCar_floor',box(dx,du,dy,dv,z_dcar,z_dcar+4.5,4.3),'#d8dfe1')
+    # 轻量侧壁只画至插口下沿。外围干涉按整壳包络，壳内通道用原厂实体校验。
     for sy in [-1,1]:
-        add('rim_'+str(sy),rect((0,sy*45.8),48,1.6,z_dcar+4.5,z_dcar+17),'#d8dfe1')
+        add('rim_'+str(sy),rect((0,sy*45.8),48,1.6,z_dcar+4.5,z_dcar+8),'#d8dfe1')
     x,u,y,v,z,w=db(186)
     add('DCar_PCB',box(x,u,y,v,z,w),dark)
     for i in (399,413,427,441,473,474,475,476,619,620,570,669):
@@ -156,7 +157,7 @@ def controllers(jet_origin,dc_center,switch,*,z_dcar,z_jetson,z_switches):
     items['DCar_cover'] = (items['DCar_cover'][0].cut(items['DCar_screen'][0]),'#e4e7eb')
     for k,(shape,color) in list(items.items()):
         if k.startswith(('DCar','rim_')):
-            items[k]=(shape.rotate((0,0,0),(0,0,1),-90).translate((*dc_center,0)),color)
+            items[k]=(shape.translate((*dc_center,0)),color)
     # 从板底起算下探深度，给端子留出整板厚的余量。
     t = z_switches
     b = t-4
@@ -168,3 +169,30 @@ def controllers(jet_origin,dc_center,switch,*,z_dcar,z_jetson,z_switches):
         'JD03_rocker':(rect(switch,19.3,27.6,t+3,t+9.6,1),'#444e5b')
     })
     return items
+
+
+def check_dcar_openings():
+    """在厂家坐标下检查插座至外壳口的直通截面。量规不代表实际插头尺寸。"""
+    solids=cq.importers.importStep(str(VENDOR/'DCar_V3_Pro.step')).solids().vals()
+    check(len(solids)==810,'DCar 版本变更，请重新映射接口')
+    bb=np.array([bounds(s) for s in solids])
+    for name,i in [('M1',476),('M2',473),('M3',475),('M4',474),('XT30',570),('Type-C',669)]:
+        x,y,z,u,v,w=bb[i]
+        if name=='XT30':
+            gauge=box(-5.5,5.5,-30.3,y,1.25,5.75)
+        elif name=='Type-C':
+            center=(x+u)/2
+            gauge=box(center-5,center+5,v,30.3,w-6,w)
+        else:
+            lo,hi=(u,46.6) if x>0 else (-46.6,x)
+            center=(y+v)/2
+            gauge=box(lo,hi,center-6.5,center+6.5,1.5,5.5)
+        b=bounds(gauge)
+        for j,a in enumerate(bb):
+            if min(np.minimum(b[3:],a[3:])-np.maximum(b[:3],a[:3]))>EPS:
+                check(abs(gauge.intersect(solids[j]).Volume())<1e-6,f'{name} 壳内量规碰实体 {j}')
+    print('DCar 厂家 STEP 壳内直通量规通过（mm）：M1～M4 13×4，XT30 11×4.5，Type-C 10×6。实物插头待核。')
+
+
+if __name__=='__main__':
+    check_dcar_openings()

@@ -46,7 +46,7 @@ def render(source, target, top=False, pieces=None, detail=None):
             continue
         if detail and detail not in ('pitch','far','tray','release','bottom') and '/stack/' not in name:
             continue
-        if detail=='middle' and ('/P5_' in name or name.endswith('/SSD') or shape.moved(loc).BoundingBox().zmin>=88-1e-5):
+        if detail=='middle' and ('/P5_' in name or name.endswith(('/SSD','/Jetson_PCB')) or shape.moved(loc).BoundingBox().zmin>=88-1e-5):
             continue
         mapper=vtk.vtkPolyDataMapper()
         placed=shape.moved(loc)
