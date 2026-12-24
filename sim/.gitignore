@@ -1,1 +1,6 @@
 .local/
+__pycache__/
+.venv/
+*.so
+*.dylib
+outputs/

@@ -1,6 +1,14 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")"
+if [ ! -x "$PWD/.local/bin/uv" ]; then
+    tool=$(command -v uv || true)
+    if [ -z "$tool" ] || [ "$tool" -ef "$PWD/uv" ]; then
+        echo "请先安装 uv 到 PATH 或 sim/.local/bin/，见 sim/README.md" >&2
+        exit 127
+    fi
+    exec "$tool" "$@"
+fi
 export UV_CACHE_DIR="$PWD/.local/cache" UV_PYTHON_INSTALL_DIR="$PWD/.local/python"
 export UV_MANAGED_PYTHON=1 UV_NATIVE_TLS=true
 exec "$PWD/.local/bin/uv" "$@"
