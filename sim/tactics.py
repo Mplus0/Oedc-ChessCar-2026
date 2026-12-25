@@ -24,8 +24,56 @@ def depth_bounds(o, loaded):
     # Also reserve space for a last row against the blade at the widest offset.
     near = (.09+RADIUS)*c-.1085*abs(math.sin(o.yaw))
     lo = 1.115+RADIUS-min(delta,default=near)
-    hi = 1.485-max(tip,max(delta,default=near)+RADIUS)
+    # Keep 28 mm back-wall clearance to avoid soft-contact wall penetration or stacking.
+    hi = 1.472-max(tip,max(delta,default=near)+RADIUS)
     return lo,hi
+
+
+def deep_push_depth(o, r, loaded):
+    """Compute a deep-push stopping depth in regular play without clipping goal posts or crushing wall disks."""
+    h = -1 if o.team == 'red' else 1
+    c = h * math.cos(r.yaw)
+    s = math.sin(r.yaw)
+    lo, hi = depth_bounds(o, loaded)
+    min_depth = max(1.018, lo) + .012 * c
+    if hi <= min_depth or abs(s) > .45:
+        return min(hi, min_depth)
+    # 1. Lateral goal-post clearance: prevent oblique deep push from sliding loaded pieces past |y|=0.242.
+    hi_side = hi
+    if abs(s) > .015:
+        ys = [p.y for p in o.pieces if p.id in loaded]
+        if ys:
+            if s > 0:
+                ds = max(0., (.242 - max(ys)) / s)
+            else:
+                ds = max(0., (min(ys) + .242) / (-s))
+            hi_side = min(hi_side, h * o.x + ds * c)
+    # 2. Forward compaction guard: allow pushing shallow goal pieces toward back wall,
+    #    but stop before crushing pieces already resting against the back wall (>1.448 m).
+    hi_occ = hi
+    cur_end_y = r.entry[1] + ((min(hi, hi_side) - h * r.entry[0]) / c) * s
+    front_delta = max((h * (p.x - o.x) for p in o.pieces if p.id in loaded), default=.1235)
+    occ = [p for p in o.pieces if p.id not in loaded and gate(p, o.team) == 'inside'
+           and abs(p.y - cur_end_y) < .165 and h * p.x > h * o.x + .09]
+    if occ:
+        deepest_occ = max(h * p.x for p in occ)
+        if deepest_occ > 1.448:
+            # Already anchored to back wall: leave space for existing rows so wall disks are not crushed.
+            rows = max(1, math.ceil(len(occ) / 3))
+            hi_occ = 1.466 - front_delta - RADIUS - rows * (2 * RADIUS + .004)
+        else:
+            # Shallow pieces ahead: push them gently together toward the back wall (~1.44 m).
+            rows = max(1, math.ceil(len(occ) / 3))
+            hi_occ = 1.455 - front_delta - RADIUS - (rows - 1) * (2 * RADIUS + .004)
+    target = min(hi, hi_side, hi_occ)
+    # 3. Verify car body fits with safe wall margin at the deepened endpoint.
+    while target > min_depth:
+        along = (target - h * r.entry[0]) / c
+        ex, ey = h * target, r.entry[1] + along * s
+        if fits(ex, ey, r.yaw, .024) and abs(ey) < .235:
+            break
+        target -= .025
+    return max(min(hi, min_depth), min(hi, target))
 
 
 def assess_path(o,path,eta,rate,remaining,golden):
@@ -77,16 +125,24 @@ def generate_candidates(o, remaining, golden, cooldown, blocked, net=False, extr
             for candidate in wing_routes(o,p,remaining,golden,score_candidate):
                 if not best or candidate.rate>best.rate:
                     best=candidate
-        # Aim just inside the nearer post. For deep side pieces face across the line.
-        dx = h*max(.028,1.185-h*p.x)
+        # Aim deeper inside the goal in regular play; keep shallow fast line in golden goal.
+        goal_x = 1.185 if golden else 1.275
+        dx = h*max(.028,goal_x-h*p.x)
         dy = clamp(p.y,.193)-p.y
         yaw = math.atan2(dy,dx)
         c,s = math.cos(yaw),math.sin(yaw)
         entry = p.x-.230*c,p.y-.230*s
         end = p.x+dx-.106*c,p.y+dy-.106*s
-        if not (fits(*entry,yaw,.018) and fits(*end,yaw,.018)):
-            yield None
-            continue
+        if not (fits(*entry,yaw,.018) and fits(*end,yaw,.022)):
+            # Fallback to shallow goal entry if deep push hits wall/post margin.
+            dx = h*max(.028,1.185-h*p.x)
+            yaw = math.atan2(dy,dx)
+            c,s = math.cos(yaw),math.sin(yaw)
+            entry = p.x-.230*c,p.y-.230*s
+            end = p.x+dx-.106*c,p.y+dy-.106*s
+            if not (fits(*entry,yaw,.018) and fits(*end,yaw,.018)):
+                yield None
+                continue
         via,dist = route_to(o,entry,yaw,[p],protect=True)
         eta = .65+dist/.6+math.dist(entry,end)/.22+.37*abs(wrap(yaw-o.yaw))
         load=sum(.2 for q in o.pieces if gate(q,o.team)=='inside' and math.dist(point(q),end)<.24)
@@ -340,14 +396,19 @@ class Tactics(Race):
             h=-1 if o.team=='red' else 1
             c=h*math.cos(r.yaw)
             if r.speed>.22 and h*o.x>.70 and self.scoop.loaded and c>.35:
-                lo,hi=depth_bounds(o,self.scoop.loaded)
-                # Race stops 12 mm before endpoint. Wall safety wins an empty interval.
-                depth=min(hi,max(1.018,lo)+.012*c)
+                if self.golden:
+                    lo,hi=depth_bounds(o,self.scoop.loaded)
+                    # Race stops 12 mm before endpoint. Wall safety wins an empty interval.
+                    depth=min(hi,max(1.018,lo)+.012*c)
+                else:
+                    depth=deep_push_depth(o,r,self.scoop.loaded)
                 along=(depth-h*r.entry[0])/c
                 self.route=replace(r,end=(h*depth,r.entry[1]+along*math.sin(r.yaw)))
-            close=math.dist(point(o),self.route.end)<.20
+            dist_end=math.dist(point(o),self.route.end)
+            close=dist_end<.20
             cmd=super()._tick(o,remaining)
             if close and self.phase=='push':
-                return min(.22,cmd[0]),cmd[1],cmd[2]
+                cap=.18 if (not self.golden and dist_end<.10) else .22
+                return min(cap,cmd[0]),cmd[1],cmd[2]
             return cmd
         return super()._tick(o,remaining)
