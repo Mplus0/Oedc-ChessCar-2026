@@ -67,10 +67,22 @@ def run(seed=42,*,white=False,golden=False,dual=False,mirror=False,out=None,limi
             longest_contact=max(longest_contact,contact_run)
         if g.tick%20==0:hashes.update(d.qpos.tobytes())
         if d.time>123.2:raise RuntimeError('no verdict')
+    def _goal_depth(side_white):
+        poses_end = d.qpos[3:227].reshape(32, 7)
+        home = 1 if side_white else -1
+        ids = [i for i in g.ref.score.valid_ids if (i >= 16) == side_white]
+        if not ids:
+            return dict(count=0, avg=0., min=0., max=0.)
+        ds = [home * float(poses_end[i, 0]) for i in ids]
+        return dict(count=len(ds), avg=round(float(np.mean(ds)), 4),
+                    min=round(float(min(ds)), 4), max=round(float(max(ds)), 4))
+
+    goal_depth = [_goal_depth(p.white) for p in pilots]
     report=dict(seed=seed,dual_car=dual,mirror=mirror,team=pilots[0].team,speed=1,fps=25,
                 title='正式候选 / 中央随机布棋',guide='完美平面感知 · 原速',
                 result=g.ref.result or 'partial',final_time=round(d.time,4),red=g.ref.score.red,white=g.ref.score.white,
-                valid_ids=list(g.ref.score.valid_ids),first_full=first_full,wall_contact_steps=wall_counts,
+                valid_ids=list(g.ref.score.valid_ids),first_full=first_full,goal_depth=goal_depth,
+                wall_contact_steps=wall_counts,
                 longest_contact_s=longest_contact*m.opt.timestep,
                 ms=[np.percentile(v,[50,95,99,100]).round(4).tolist() for v in control_ms],
                 max_unfinished_slow_s=[max((len(list(k)) for z,k in itertools.groupby(v) if z),default=0)*p.stride*m.opt.timestep for v,p in zip(slow,pilots)],
