@@ -12,22 +12,24 @@ def wing_routes(o,p,remaining,golden,score):
         return
     others=tuple(q for q in o.pieces if q.id!=p.id)
     world=World(map(point,others),gap=.004)
-    depth=1.195
+    depths=(1.195,) if golden else (1.27,1.23,1.195)
     for yaw in (math.pi/2,-math.pi/2):
         cy=p.y-.14*math.sin(yaw)
         entry=(p.x-h*(.146+RADIUS+.052),cy)
-        end=(h*(depth-.146-RADIUS),cy)
         exit=(h*min(.9,h*entry[0]),cy)
-        if h*(end[0]-entry[0])<.052 or not all(fits(*q,yaw,.018) for q in (entry,end,exit)):
-            continue
-        # Limited short contact: refuse another disk in the wing/retreat sweep.
-        if world.sweep(entry,end,yaw) is not None or world.sweep(end,exit,yaw) is not None:
-            continue
-        via,dist=route_to(o,entry,yaw,[p],protect=True)
-        eta=.75+dist/.6+math.dist(entry,end)/.32+.37*abs(wrap(yaw-o.yaw))
-        rate=score(golden,remaining,eta,1 if golden else 1.3*p.value,0,0,0,0,0)
-        if rate:
-            yield Route(p.id,point(p),(p.id,),entry,yaw,end,via,.32,rate,True,False,'wing')
+        for depth in depths:
+            end=(h*(depth-.146-RADIUS),cy)
+            if h*(end[0]-entry[0])<.052 or not all(fits(*q,yaw,.018) for q in (entry,end,exit)):
+                continue
+            # Limited short contact: refuse another disk in the wing/retreat sweep.
+            if world.sweep(entry,end,yaw) is not None or world.sweep(end,exit,yaw) is not None:
+                continue
+            via,dist=route_to(o,entry,yaw,[p],protect=True)
+            eta=.75+dist/.6+math.dist(entry,end)/.32+.37*abs(wrap(yaw-o.yaw))
+            rate=score(golden,remaining,eta,1 if golden else 1.3*p.value,0,0,0,0,0)
+            if rate:
+                yield Route(p.id,point(p),(p.id,),entry,yaw,end,via,.32,rate,True,False,'wing')
+                break
 
 
 def raid_routes(o,remaining,cooldown):
